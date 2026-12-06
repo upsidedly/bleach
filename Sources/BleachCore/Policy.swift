@@ -13,7 +13,7 @@ struct CleanupPolicy {
         return nil
     }
 
-    func validate(_ candidate: CleanupCandidate) throws {
+    func validate(_ candidate: CleanupCandidate, checkRunningProcesses: Bool = true) throws {
         let path = candidate.path
         guard path.hasPrefix("/"), Files.lexicalPath(path) == path,
               !path.contains("\0"), path != "/", path != context.home.path else {
@@ -30,7 +30,7 @@ struct CleanupPolicy {
         }
         guard ruleMatches(candidate) else { throw BleachError("Path does not match its cleanup rule: \(path)") }
         if candidate.rule == .inactiveDependencies { try ProjectReview.validate(candidate, policy: self) }
-        if let busy = busyReason(candidate) { throw BleachError(busy + ": " + path) }
+        if checkRunningProcesses, let busy = busyReason(candidate) { throw BleachError(busy + ": " + path) }
     }
 
     func ruleMatches(_ candidate: CleanupCandidate, restoring: Bool = false) -> Bool {

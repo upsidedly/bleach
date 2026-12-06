@@ -38,7 +38,7 @@ enum Work: String {
         case .saving: "Saving…"
         }
     }
-    var cancellable: Bool { [.scanning, .discovering, .inactive, .measuringGrowth, .analyzing, .comparing, .loadingApps, .planningRemoval, .automatic].contains(self) }
+    var cancellable: Bool { [.moving, .scanning, .discovering, .inactive, .measuringGrowth, .analyzing, .comparing, .loadingApps, .planningRemoval, .automatic].contains(self) }
 }
 
 enum CandidateFilter: String, CaseIterable { case all = "All", suggested = "Suggested", review = "Review", inUse = "In use" }
@@ -52,6 +52,20 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
     let fixtureMode: Bool
     var destination: Destination? = .clean
     var work = Work.idle
+    private var cleanupProgress: CleanupProgress?
+    private var stoppingCleanup = false
+
+    var workLabel: String {
+        if stoppingCleanup { return "Stopping cleanup…" }
+        switch cleanupProgress {
+        case let .checking(done, total): return "Checking selection (\(done) of \(total))…"
+        case let .moving(done, total) where done < total: return "Processing cleanup (\(done) of \(total))…"
+        case .moving where work == .moving: return "Finishing cleanup…"
+        default: return work.label
+        }
+    }
+
+    var canCancelWork: Bool { work.cancellable && !stoppingCleanup }
     var errorMessage: String?
     var plan: CleanupPlan?
     var discovery: DiscoveryReport?
@@ -86,6 +100,7 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
     @ObservationIgnored private var didLoad = false
     @ObservationIgnored private var samplingSystem = false
     var lastBatch: RecoveryBatch?
+    var skippedCleanupItems: [RecoveryItem] = []
     var batches: [RecoveryBatch] = []
     var selectedBatch: UUID?
     var eraseRequest: RecoveryBatch?
@@ -182,11 +197,17 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
             }
             guard let self, self.revision == current else { return }
             self.work = .idle; self.job = nil
+            self.cleanupProgress = nil; self.stoppingCleanup = false
         }
     }
 
     func cancel() {
-        guard work.cancellable else { return }
+        guard canCancelWork else { return }
+        if work == .moving {
+            stoppingCleanup = true
+            job?.cancel()
+            return
+        }
         if work == .automatic { autoStatus = "Stopped"; statusMessage = "Automatic cleanup stopped. Inspect Recovery for any retained files." }
         job?.cancel(); job = nil; revision += 1; work = .idle
     }
@@ -198,7 +219,7 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
             plan = result; selectedPaths = Set(result.suggested.map(\.path)); focusedCandidate = result.candidates.first?.path
             cleanupLevel = .balanced
             discovery = nil; discoveredPaths = []
-            lastBatch = nil
+            lastBatch = nil; skippedCleanupItems = []
             filter = .all; search = ""; category = nil
         }
     }
@@ -228,7 +249,7 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
                 return $0.allocatedBytes == $1.allocatedBytes ? $0.path < $1.path : $0.allocatedBytes > $1.allocatedBytes
             }
             plan = combined; discovery = result
-            lastBatch = nil; filter = .all; search = ""; category = nil
+            lastBatch = nil; skippedCleanupItems = []; filter = .all; search = ""; category = nil
             if focusedCandidate == nil { focusedCandidate = combined.candidates.first?.path }
         }
     }
@@ -238,7 +259,7 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
             let result = try await engine.inactiveProjects(context: context)
             try Task.checkCancellation()
             plan = result; selectedPaths = []; focusedCandidate = result.candidates.first?.path
-            discovery = nil; discoveredPaths = []; lastBatch = nil
+            discovery = nil; discoveredPaths = []; lastBatch = nil; skippedCleanupItems = []
             filter = .all; search = ""; category = nil
         }
     }
@@ -302,7 +323,18 @@ enum ResourceMetric: String, CaseIterable { case memory = "Memory", cpu = "CPU",
         guard let preview = review else { return }
         review = nil
         perform(permanently ? .deleting : .moving) { [self] in
-            let result = try await (permanently ? engine.deletePermanently(preview, context: context) : engine.apply(preview, context: context))
+            let skippingUnavailable = ["scan", "discover", "inactive"].contains(preview.origin)
+            let report: @MainActor @Sendable (CleanupProgress) -> Void = { [weak self] in self?.cleanupProgress = $0 }
+            let result = try await (permanently
+                ? engine.deletePermanently(preview, context: context, skippingUnavailable: skippingUnavailable, progress: report)
+                : engine.apply(preview, context: context, skippingUnavailable: skippingUnavailable, progress: report))
+            if skippingUnavailable {
+                skippedCleanupItems = result.finished ? result.items.filter { $0.state == .failed || $0.state == .restored } : []
+                if !skippedCleanupItems.isEmpty {
+                    selectedPaths.subtract(skippedCleanupItems.map(\.candidate.path))
+                    cleanupLevel = .custom
+                }
+            }
             let completed = Set(result.items.filter { $0.state == .moved || $0.state == .erased }.map { $0.candidate.path })
             plan?.candidates.removeAll { completed.contains($0.path) }
             duplicateReport?.plan.candidates.removeAll { completed.contains($0.path) }

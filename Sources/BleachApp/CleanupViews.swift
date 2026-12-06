@@ -1,6 +1,27 @@
 import BleachCore
 import SwiftUI
 
+struct SkippedCleanupSummary: View {
+    let items: [RecoveryItem]
+
+    var body: some View {
+        DisclosureGroup("\(Display.items(items.count)) skipped and unchecked") {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.candidate.path).textSelection(.enabled)
+                            if let message = item.message {
+                                Text(message).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+            }.frame(height: min(150, CGFloat(items.count) * 55))
+        }.font(.caption)
+    }
+}
+
 struct CleanupView: View {
     @Bindable var model: AppModel
     @State private var showIssues = false
@@ -22,6 +43,10 @@ struct CleanupView: View {
                     Button("Undo") { model.restore(batch) }.disabled(model.isBusy)
                     Button("View") { model.destination = .recovery }.disabled(model.isBusy)
                 }.padding(.horizontal, 23).padding(.vertical, 12).background(.quaternary.opacity(0.4))
+            }
+            if !model.skippedCleanupItems.isEmpty {
+                SkippedCleanupSummary(items: model.skippedCleanupItems)
+                    .padding(.horizontal, 23).padding(.vertical, 10).background(.quaternary.opacity(0.4))
             }
             if let plan = model.plan {
                 if plan.candidates.isEmpty {

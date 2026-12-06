@@ -140,9 +140,9 @@ struct Workspace: View {
     private var workBar: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text(model.work.label).font(.subheadline).foregroundStyle(.secondary)
+            Text(model.workLabel).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-            if model.work.cancellable { Button("Cancel", role: .cancel) { model.cancel() }.controlSize(.small).keyboardShortcut(.escape, modifiers: []) }
+            if model.canCancelWork { Button("Cancel", role: .cancel) { model.cancel() }.controlSize(.small).keyboardShortcut(.escape, modifiers: []) }
         }.padding(.horizontal, 24).padding(.vertical, 11).background(.bar)
     }
 }

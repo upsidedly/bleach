@@ -257,6 +257,11 @@ public struct ScanContext: Sendable {
     public func homeURL(_ relative: String) -> URL { home.appendingPathComponent(relative) }
 }
 
+public enum CleanupProgress: Sendable {
+    case checking(Int, Int)
+    case moving(Int, Int)
+}
+
 public enum RecoveryState: String, Codable, Sendable {
     case prepared, moved, restoring, restored, erasing, eraseInterrupted, erased, failed, conflict, missing
 }

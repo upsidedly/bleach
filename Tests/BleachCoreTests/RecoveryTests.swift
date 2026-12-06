@@ -28,15 +28,21 @@ import Testing
         #expect(try String(contentsOf: trash, encoding: .utf8) == "mine")
     }
 
-    @Test func writeAheadManifestReconcilesMoveBeforeOutcomeWrite() async throws {
+    @Test(arguments: [false, true])
+    func writeAheadManifestRecoversMovesAcrossOutcomeWrites(hasOutcome: Bool) async throws {
         let fixture = try Fixture(), engine = BleachEngine()
         try fixture.cache()
         var batch = try await engine.apply(try await firstPlan(fixture, engine: engine), context: fixture.context)
+        let store = RecoveryStore(context: fixture.context)
+        var recorded = batch.items[0]
+        recorded.message = "Saved before interruption."
         batch.items[0].state = .prepared; batch.finished = false
-        try RecoveryStore(context: fixture.context).save(batch)
+        try store.save(batch)
+        if hasOutcome { try store.saveMoveOutcome(recorded, batch: batch.id) }
         let history = try await engine.history(context: fixture.context)
         #expect(history.first?.items.first?.state == .moved)
-        #expect(history.first?.items.first?.message?.contains("interruption") == true)
+        #expect(history.first?.items.first?.message == (hasOutcome
+            ? "Saved before interruption." : "Recovered a move completed before interruption."))
         let restored = try await engine.restore(batch: batch.id, context: fixture.context)
         #expect(restored.items.first?.state == .restored)
     }

@@ -136,15 +136,16 @@ final class WalkAccumulator {
     var seen: Set<String> = []
     var wasCancelled = false
     var timedOut = false
+    let checkingCancellation: Bool
 
-    init(rootPath: String, expectedDevice: UInt64, collect: Bool, fingerprint: Bool, deadline: Date?,
+    init(rootPath: String, expectedDevice: UInt64, collect: Bool, fingerprint: Bool, deadline: Date?, checkingCancellation: Bool,
          skip: @escaping (String, FileStamp) -> Bool) {
         self.rootPath = rootPath; self.expectedDevice = expectedDevice
         self.collect = collect; self.fingerprint = fingerprint; self.skip = skip
-        self.deadline = deadline
+        self.deadline = deadline; self.checkingCancellation = checkingCancellation
     }
     func visit(path: String, stamp: FileStamp, storage usage: StorageUsage, error: Int32) -> Int32 {
-        if Task.isCancelled { wasCancelled = true; return 1 }
+        if checkingCancellation && Task.isCancelled { wasCancelled = true; return 1 }
         if let deadline, Date() > deadline { timedOut = true; return 1 }
         if error != 0 {
             issues.append(ScanIssue(path: path, message: String(cString: strerror(error))))
@@ -188,13 +189,13 @@ struct WalkResult {
 }
 
 enum FileWalker {
-    static func walk(_ path: String, collect: Bool = false, fingerprint: Bool = true, deadline: Date? = nil,
+    static func walk(_ path: String, collect: Bool = false, fingerprint: Bool = true, deadline: Date? = nil, checkingCancellation: Bool = true,
                      skip: @escaping (String, FileStamp) -> Bool = { _, _ in false }) throws -> WalkResult {
         let initial = try Files.stamp(path)
         guard initial.kind != 3 else { throw BleachError("Symbolic link skipped: \(path)") }
         try Files.ensureRealDirectory(URL(fileURLWithPath: path).deletingLastPathComponent().path)
         let accumulator = WalkAccumulator(rootPath: path, expectedDevice: initial.device,
-                                          collect: collect, fingerprint: fingerprint, deadline: deadline, skip: skip)
+                                          collect: collect, fingerprint: fingerprint, deadline: deadline, checkingCancellation: checkingCancellation, skip: skip)
         let context = Unmanaged.passUnretained(accumulator).toOpaque()
         let result = bl_walk(path, { rawPath, rawStamp, error, opaque in
             guard let rawPath, let rawStamp, let opaque else { return 1 }
@@ -217,8 +218,8 @@ enum FileWalker {
             issues: accumulator.issues, records: accumulator.records)
     }
 
-    static func completeSnapshot(_ path: String, deadline: Date? = nil) throws -> TreeSnapshot {
-        let result = try walk(path, deadline: deadline)
+    static func completeSnapshot(_ path: String, deadline: Date? = nil, checkingCancellation: Bool = true) throws -> TreeSnapshot {
+        let result = try walk(path, deadline: deadline, checkingCancellation: checkingCancellation)
         guard result.issues.isEmpty else { throw BleachError("Incomplete scan: \(result.issues[0].path): \(result.issues[0].message)") }
         guard !result.snapshot.hasCloudPlaceholder else { throw BleachError("Cloud placeholder retained: \(path)") }
         guard !result.snapshot.hasForeignOwner else { throw BleachError("Contains files owned by another user: \(path)") }

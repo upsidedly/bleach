@@ -35,8 +35,9 @@ public struct AutomaticCleanupSettings: Codable, Equatable, Sendable {
 extension BleachEngine {
     /// Journal first, erase only this newly created batch. Existing Recovery,
     /// source paths recreated by apps, and unrelated items are never swept.
-    public func deletePermanently(_ plan: CleanupPlan, context: ScanContext) async throws -> RecoveryBatch {
-        let moved = try await apply(plan, context: context)
+    public func deletePermanently(_ plan: CleanupPlan, context: ScanContext, skippingUnavailable: Bool = false,
+                                  progress: (@MainActor @Sendable (CleanupProgress) -> Void)? = nil) async throws -> RecoveryBatch {
+        let moved = try await apply(plan, context: context, skippingUnavailable: skippingUnavailable, progress: progress)
         try Task.checkCancellation()
         guard moved.movedCount > 0 else { return moved }
         return try erase(batch: moved.id, context: context)

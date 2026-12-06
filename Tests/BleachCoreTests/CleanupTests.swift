@@ -88,6 +88,29 @@ import Testing
         #expect(Files.exists(first.path)); #expect(Files.exists(second.path))
     }
 
+    @Test(arguments: [true, false])
+    func skipsUnavailableTargetsAndRecordsEachReason(hasValidTarget: Bool) async throws {
+        let fixture = try Fixture(), engine = BleachEngine()
+        let changed = try fixture.cache("changed")
+        let missing = try fixture.cache("missing")
+        let valid = hasValidTarget ? try fixture.cache("valid") : nil
+        let plan = try await firstPlan(fixture, engine: engine)
+        try fixture.write("Library/Caches/changed/new-file")
+        try FileManager.default.removeItem(at: missing)
+
+        let batch = try await engine.apply(plan, context: fixture.context, skippingUnavailable: true)
+        #expect(batch.finished)
+        #expect(batch.movedCount == (hasValidTarget ? 1 : 0))
+        let skipped = batch.items.filter { $0.state == .failed }
+        #expect(Set(skipped.map(\.candidate.path)) == [changed.path, missing.path])
+        #expect(skipped.first { $0.candidate.path == changed.path }?.message?.contains("Changed since preview") == true)
+        #expect(skipped.first { $0.candidate.path == missing.path }?.message != nil)
+        #expect(Files.exists(changed.appendingPathComponent("new-file").path))
+        if let valid { #expect(!Files.exists(valid.path)) }
+        let history = try await engine.history(context: fixture.context)
+        #expect(history.first?.items.filter { $0.state == .failed }.count == 2)
+    }
+
     @Test func linkedCacheRootNeverTraversesDocuments() async throws {
         let fixture = try Fixture()
         let precious = try fixture.write("Documents/precious.txt")

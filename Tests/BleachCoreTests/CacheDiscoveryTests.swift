@@ -157,7 +157,9 @@ struct CacheDiscoveryTests {
 
     @Test func activeReferencesAlsoProtectExistingPackageCaches() async throws {
         let f = try Fixture(), engine = BleachEngine()
-        try f.write(".npm/_cacache/data")
+        let cacheFile = try f.write(".npm/_cacache/data")
+        try f.cache("another")
+        let preview = try await engine.scan(context: f.context)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["60"]
@@ -165,8 +167,13 @@ struct CacheDiscoveryTests {
         try process.run()
         defer { if process.isRunning { process.terminate() }; process.waitUntilExit() }
         let plan = try await engine.scan(context: f.context)
-        #expect(plan.candidates.first?.recommendation == .blocked)
-        #expect(plan.suggestedPrivateBytes == 0)
+        #expect(plan.candidates.first { $0.rule == .npmCache }?.recommendation == .blocked)
+        let batch = try await engine.apply(preview, context: f.context, skippingUnavailable: true)
+        #expect(batch.movedCount == 1)
+        let retained = try #require(batch.items.first { $0.candidate.rule == .npmCache })
+        #expect(retained.state == .failed)
+        #expect(retained.message?.contains("running process references") == true)
+        #expect(Files.exists(cacheFile.path))
     }
 
     @Test func movedGoCacheNeedsItsOwnMarkerAndRetainsConfiguration() async throws {
